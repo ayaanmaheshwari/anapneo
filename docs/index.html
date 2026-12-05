@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Anapneo — Audio-only sleep apnea screening, in your browser</title>
-<meta name="description" content="Anapneo is an audio-only sleep-apnea pre-screening prototype. Try the real CNN + CRNN ensemble on a 5-minute recording, running fully in your browser with ONNX Runtime Web." />
+<meta name="description" content="Anapneo is an audio-only sleep-apnea pre-screening prototype. Try the real CNN + CRNN ensemble on a 5-minute excerpt, an hour-long recording, or a full night, running fully in your browser with ONNX Runtime Web — with an automatic screening report." />
 <meta name="theme-color" content="#0b2545" />
 <meta property="og:title" content="Anapneo — Audio-only sleep apnea screening" />
 <meta property="og:description" content="A 15-second-window CNN + CRNN ensemble that screens breathing audio for apnea-like patterns. The live demo runs entirely in your browser with ONNX Runtime Web." />
@@ -91,9 +91,11 @@
           <div class="eyebrow">Live demo</div>
           <h2>Run the real model on real audio</h2>
           <p>
-            Record 15 seconds, drop a clip, or load a real APSAA excerpt. The audio is
-            decoded, resampled and turned into log-mel windows on this page; the CNN
-            and CRNN then run through ONNX Runtime Web. Nothing is uploaded.
+            Record 15 seconds, drop a clip, or load a real APSAA excerpt — including
+            hour-long or full-night WAV recordings. The audio is decoded, resampled and
+            turned into log-mel windows on this page; the CNN and CRNN then run through
+            ONNX Runtime Web. A screening report is generated automatically, with an
+            optional Gemini rewrite. The audio is never uploaded.
           </p>
         </div>
         <div class="chip"><span class="dot"></span> WebAssembly · no server</div>
@@ -111,7 +113,7 @@
                aria-label="Drop an audio file or browse">
             <div class="dz-icon">🎧</div>
             <div class="dz-title">Drop a breathing recording</div>
-            <div class="dz-sub">WAV, MP3, M4A, OGG or FLAC · up to 5 min analysed</div>
+            <div class="dz-sub">WAV up to 2 GB · MP3/M4A/OGG/FLAC · up to 12 h analysed</div>
             <button type="button" class="btn btn-soft" id="browseBtn">Choose a file</button>
             <input id="fileInput" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*" hidden />
           </div>
@@ -157,8 +159,9 @@
               <rect x="4" y="10" width="16" height="11" rx="2"></rect>
               <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
             </svg>
-            <span>Audio never leaves this device. The demo loads two small ONNX models
-              (~1 MB) and the ONNX Runtime WebAssembly runtime from this site.</span>
+            <span>Audio never leaves this device. Long WAVs are streamed from disk and
+              analysed in batches; the two small ONNX models (~1 MB) and the runtime load
+              from this site. The optional Gemini rewrite sends summary numbers only.</span>
           </div>
         </aside>
 
@@ -177,13 +180,14 @@
               </svg>
             </div>
             <h3>Your result will appear here</h3>
-            <p>Pick a sample, upload a clip or record 15 seconds. The first analysis
-              also downloads the ONNX Runtime WebAssembly runtime (one time).</p>
+            <p>Pick a sample, upload a clip of up to 12 hours, or record 15 seconds.
+              The first analysis also downloads the ONNX Runtime WebAssembly runtime
+              (one time). A report is generated automatically.</p>
             <div class="mini-steps">
               <span class="mini-step"><b>1</b> decode</span>
               <span class="mini-step"><b>2</b> log-mel</span>
               <span class="mini-step"><b>3</b> CNN + CRNN</span>
-              <span class="mini-step"><b>4</b> timeline</span>
+              <span class="mini-step"><b>4</b> report</span>
             </div>
           </div>
 
@@ -227,6 +231,11 @@
                 <div class="kpi-value"><span id="kpiProb">–</span></div>
                 <div id="kpiProbFoot" class="kpi-foot">–</div>
               </div>
+            </div>
+
+            <div class="report-ready-bar">
+              <span><b>Report ready</b> — generated on this device from this analysis.</span>
+              <button type="button" class="mini-btn" id="viewReportBtn">View report ↓</button>
             </div>
 
             <div id="severityGauge" class="severity hidden">
@@ -288,6 +297,74 @@
           </div>
         </div>
       </div>
+
+      <!-- ------------------------------- report ------------------------------ -->
+      <div id="reportCard" class="card report-card hidden">
+        <div class="report-head">
+          <div>
+            <div class="eyebrow">3 · Report</div>
+            <h3>Your screening report</h3>
+            <p id="reportMeta" class="report-meta-line"></p>
+          </div>
+          <span id="reportBadge" class="report-badge builtin">Built-in report</span>
+        </div>
+
+        <div id="reportMetrics" class="report-metrics"></div>
+        <div id="reportHourly" class="hourly-chart hidden"></div>
+
+        <div class="report-layout">
+          <div class="report-main">
+            <div id="reportBody" class="report-body"></div>
+            <div id="reportError" class="report-error hidden"></div>
+            <div id="reportGenerated" class="report-generated"></div>
+          </div>
+
+          <aside class="report-aside">
+            <div class="report-box">
+              <div class="report-box-title">Optional AI rewrite</div>
+              <p class="report-box-copy">
+                The built-in report is generated automatically on this device. You can
+                optionally have Gemini rewrite it in plainer language — the numbers stay
+                exactly the same.
+              </p>
+              <label class="report-label" for="geminiKey">Gemini API key</label>
+              <div class="key-row">
+                <input id="geminiKey" type="password" autocomplete="off" spellcheck="false"
+                       placeholder="AIza…" aria-label="Gemini API key" />
+                <button type="button" class="mini-btn" id="geminiKeyToggle">Show</button>
+              </div>
+              <div class="key-actions">
+                <span id="geminiHint" class="report-hint"></span>
+                <button type="button" class="key-forget" id="geminiKeyForget">Forget</button>
+              </div>
+              <label class="report-label" for="geminiModel">Model</label>
+              <select id="geminiModel" class="report-select">
+                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+              </select>
+              <button type="button" class="btn btn-primary report-ai-btn" id="geminiBtn">
+                Enhance with Gemini
+              </button>
+              <button type="button" class="btn btn-soft small" id="staticReportBtn">
+                Use built-in report
+              </button>
+            </div>
+
+            <div class="report-actions">
+              <button type="button" class="btn btn-soft small" id="downloadReportBtn">
+                Download .md
+              </button>
+              <button type="button" class="btn btn-soft small" id="printReportBtn">
+                Print / PDF
+              </button>
+            </div>
+            <p class="report-privacy">
+              The AI option sends only the summary numbers to Google — never audio.
+              The key is stored in this browser's localStorage.
+            </p>
+          </aside>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -334,7 +411,7 @@
           <h3>CNN + CRNN ensemble</h3>
           <p>A compact CNN and a CNN + BiGRU hybrid are averaged, softened to an
             apnea-class probability, and thresholded. Consecutive positives are
-            gap-merged before counting events.</p>
+            gap-merged before counting events and writing the report.</p>
         </div>
       </div>
 
@@ -347,7 +424,8 @@
         3-channel context<span class="pipeline-arrow">→</span>
         CNN + CRNN<span class="pipeline-arrow">→</span>
         TTA / softmax<span class="pipeline-arrow">→</span>
-        <b>threshold → events</b>
+        threshold → events<span class="pipeline-arrow">→</span>
+        <b>report</b>
       </div>
     </div>
   </section>
@@ -520,6 +598,7 @@
       <div class="footer-note" style="margin-top:8px">
         Audio-only sleep apnea pre-screening prototype trained on the APSAA dataset.
         Code and demo are open source; the raw recordings are not redistributed.
+        Browser reports are screening estimates, not diagnoses.
       </div>
     </div>
     <div class="footer-links">
@@ -531,8 +610,10 @@
   </div>
 </footer>
 
+<div id="printArea" aria-hidden="true"></div>
+
 <script src="vendor/ort/ort.wasm.min.js"></script>
-<script src="assets/anapneo.js?v=4"></script>
-<script src="assets/demo.js?v=4"></script>
+<script src="assets/anapneo.js?v=6"></script>
+<script src="assets/demo.js?v=6"></script>
 </body>
 </html>

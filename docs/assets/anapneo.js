@@ -190,7 +190,7 @@
       this.meta = meta;
       this.extractor = extractor;
       this.sessions = {};
-      this.batchSize = 8;
+      this.batchSize = 16;
     }
 
     get modelNames() {
@@ -234,31 +234,64 @@
     }
 
     /**
-     * Run every model at every TTA offset and cache the per-offset probabilities.
-     * Caching makes the model selector and TTA switch instantaneous.
+     * Analyze a whole recording in bounded-memory batches. Log-mel features are
+     * computed only for the current batch (plus context margins), never for the
+     * full file, so multi-hour nights stay inside browser memory. All TTA
+     * offsets are packed into one ONNX call per model, which keeps long runs
+     * responsive.
+     *
+     * @param {Float32Array} samples mono audio at the model sample rate
+     * @param {number[]} starts window start samples
+     * @param {(frac:number, info:object)=>void} [onProgress]
      */
-    async analyze(windows, onProgress) {
+    async analyze(samples, starts, onProgress) {
       const extractor = this.extractor;
-      const context = this.meta.context_windows;
+      const meta = this.meta;
+      const context = meta.context_windows;
       const names = this.modelNames;
-      const n = windows.length;
+      const n = starts.length;
       const offsets = context > 1 ? [-1, 0, 1] : [0];
-      const stacks = new Float32Array(
-        n * context * this.meta.n_mels * this.meta.expected_frames);
+      const plane = meta.n_mels * meta.expected_frames;
+      const stride = context * plane;
+      const margin = (context >> 1) + 1;
+      const winSamples = Math.round(meta.win_sec * meta.sample_rate);
 
       const perModel = {};
-      for (const name of names) perModel[name] = {};
-
-      let step = 0;
-      const total = names.length * offsets.length;
       for (const name of names) {
-        for (const off of offsets) {
-          extractor.buildStacks(windows, off, context, stacks);
-          perModel[name][off] = await this.runModel(name, stacks, n);
-          step += 1;
-          if (onProgress) onProgress(name, off, step / total);
-          await new Promise((r) => setTimeout(r, 0));
+        perModel[name] = {};
+        for (const off of offsets) perModel[name][off] = new Float32Array(n);
+      }
+
+      for (let start = 0; start < n; start += this.batchSize) {
+        const end = Math.min(start + this.batchSize, n);
+        const count = end - start;
+        const g0 = Math.max(0, start - margin);
+        const g1 = Math.min(n, end + margin);
+        const feats = new Array(g1 - g0);
+        for (let g = g0; g < g1; g++) {
+          const a = starts[g];
+          const b = Math.min(a + winSamples, samples.length);
+          feats[g - g0] = extractor.logMel(samples.subarray(a, b));
         }
+
+        // Pack every TTA context for this batch into one tensor and run each
+        // model once: [offset][window] -> (count * offsets, context, mel, T).
+        const stackCount = count * offsets.length;
+        const stacks = new Float32Array(stackCount * stride);
+        for (let oi = 0; oi < offsets.length; oi++) {
+          const dest = stacks.subarray(oi * count * stride,
+                                       (oi + 1) * count * stride);
+          extractor.buildStacks(feats, (start - g0) + offsets[oi], context, dest);
+        }
+        for (const name of names) {
+          const probs = await this.runModel(name, stacks, stackCount);
+          for (let oi = 0; oi < offsets.length; oi++) {
+            perModel[name][offsets[oi]].set(
+              probs.subarray(oi * count, (oi + 1) * count), start);
+          }
+        }
+        if (onProgress) onProgress(end / n, { done: end, total: n, start, end });
+        await new Promise((r) => setTimeout(r, 0));
       }
       return perModel;
     }
@@ -396,6 +429,254 @@
     }
   }
 
+  /* ------------------------------------------------------------- long WAV --- */
+  function parseWavHeader(input, fileSize) {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (bytes.length < 44) return null;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const tag = (off) => String.fromCharCode(bytes[off], bytes[off + 1],
+                                            bytes[off + 2], bytes[off + 3]);
+    const magic = tag(0);
+    if ((magic !== "RIFF" && magic !== "RF64") || tag(8) !== "WAVE") return null;
+
+    let fmt = null;
+    let dataOffset = -1;
+    let dataSize = -1;
+    let ds64 = null;
+    let off = 12;
+    while (off + 8 <= bytes.length) {
+      const id = tag(off);
+      let size = dv.getUint32(off + 4, true);
+      const body = off + 8;
+      if (id === "ds64" && size >= 24) {
+        ds64 = {
+          riffSize: Number(dv.getBigUint64(body, true)),
+          dataSize: Number(dv.getBigUint64(body + 8, true)),
+          sampleCount: Number(dv.getBigUint64(body + 16, true)),
+        };
+      } else if (id === "fmt ") {
+        if (size < 16) throw new Error("The WAV format chunk is too short.");
+        fmt = {
+          audioFormat: dv.getUint16(body, true),
+          channels: dv.getUint16(body + 2, true),
+          sampleRate: dv.getUint32(body + 4, true),
+          byteRate: dv.getUint32(body + 8, true),
+          blockAlign: dv.getUint16(body + 12, true),
+          bitsPerSample: dv.getUint16(body + 14, true),
+        };
+        if (fmt.audioFormat === 0xfffe && size >= 40) {
+          fmt.validBits = dv.getUint16(body + 18, true);
+          fmt.audioFormat = dv.getUint16(body + 24, true);
+        }
+      } else if (id === "data") {
+        if (size === 0xffffffff && ds64) size = ds64.dataSize;
+        dataOffset = body;
+        dataSize = size;
+      }
+      if (fmt && dataOffset >= 0) break;
+      off = body + size + (size & 1);
+    }
+    if (!fmt) throw new Error("The WAV file has no format chunk.");
+    if (dataOffset < 0) throw new Error("The WAV file has no audio data chunk.");
+    if (!fmt.channels || fmt.channels > 8 || !fmt.sampleRate ||
+        !fmt.blockAlign || ![8, 16, 24, 32].includes(fmt.bitsPerSample)) {
+      throw new Error("This WAV layout is not supported.");
+    }
+    if (fmt.audioFormat !== 1 && fmt.audioFormat !== 3) {
+      throw new Error("Only PCM and 32-bit float WAV files are supported.");
+    }
+    if (fmt.audioFormat === 3 && fmt.bitsPerSample !== 32) {
+      throw new Error("Float WAV files must use 32-bit samples.");
+    }
+    if (fileSize > 0) dataSize = Math.min(dataSize, Math.max(0, fileSize - dataOffset));
+    if (!isFinite(dataSize) || dataSize <= 0) {
+      throw new Error("The WAV file contains no audio samples.");
+    }
+    const frames = Math.floor(dataSize / fmt.blockAlign);
+    if (!frames) throw new Error("The WAV file contains no audio samples.");
+    return {
+      ...fmt,
+      dataOffset,
+      dataSize,
+      frames,
+      duration: frames / fmt.sampleRate,
+    };
+  }
+
+  function pcmToMono(buffer, info) {
+    const bytesPerSample = info.bitsPerSample >> 3;
+    const channels = info.channels;
+    const blockAlign = info.blockAlign;
+    const frames = Math.floor(buffer.byteLength / blockAlign);
+    const out = new Float32Array(frames);
+    const dv = new DataView(buffer);
+    for (let f = 0; f < frames; f++) {
+      let acc = 0;
+      const base = f * blockAlign;
+      for (let c = 0; c < channels; c++) {
+        const p = base + c * bytesPerSample;
+        let v;
+        if (info.bitsPerSample === 8) {
+          v = (dv.getUint8(p) - 128) / 128;
+        } else if (info.bitsPerSample === 16) {
+          v = dv.getInt16(p, true) / 32768;
+        } else if (info.bitsPerSample === 24) {
+          let x = dv.getUint8(p) | (dv.getUint8(p + 1) << 8) |
+                  (dv.getUint8(p + 2) << 16);
+          if (x & 0x800000) x -= 0x1000000;
+          v = x / 8388608;
+        } else if (info.audioFormat === 3) {
+          v = dv.getFloat32(p, true);
+          if (!isFinite(v)) v = 0;
+        } else {
+          v = dv.getInt32(p, true) / 2147483648;
+        }
+        acc += v;
+      }
+      out[f] = acc / channels;
+    }
+    return out;
+  }
+
+  /**
+   * Polyphase windowed-sinc resampler that consumes chunks. Used for WAV
+   * recordings that are far too large to hold at their native rate.
+   */
+  class StreamingResampler {
+    constructor(srcRate, dstRate, totalOut) {
+      this.ratio = dstRate / srcRate;
+      // A 65-tap windowed sinc keeps the 0–2 kHz band clean without making a
+      // multi-hour WAV take longer to resample than to analyse.
+      this.radius = 32;
+      this.phases = 256;
+      this.totalOut = totalOut;
+      this.kernel = new Float32Array(this.phases * (this.radius * 2 + 1));
+      this.norm = new Float32Array(this.phases);
+      const cutoff = Math.min(1, this.ratio) * 0.92;
+      for (let p = 0; p < this.phases; p++) {
+        const frac = p / this.phases;
+        let sum = 0;
+        for (let k = -this.radius; k <= this.radius; k++) {
+          const x = frac - k;
+          const sinc = x === 0 ? 1 :
+            Math.sin(Math.PI * cutoff * x) / (Math.PI * cutoff * x);
+          const w = 0.5 + 0.5 * Math.cos((Math.PI * x) / (this.radius + 1));
+          const h = sinc * w;
+          this.kernel[p * (this.radius * 2 + 1) + k + this.radius] = h;
+          sum += h;
+        }
+        this.norm[p] = sum;
+      }
+      this.buf = new Float32Array(0);
+      this.base = 0;          // absolute index of buf[0]
+      this.nextOut = 0;
+    }
+
+    push(samples, out, outPos) {
+      if (!samples.length) return outPos;
+      const merged = new Float32Array(this.buf.length + samples.length);
+      merged.set(this.buf);
+      merged.set(samples, this.buf.length);
+      this.buf = merged;
+      return this._process(out, outPos, false);
+    }
+
+    finish(out, outPos) {
+      return this._process(out, outPos, true);
+    }
+
+    _process(out, outPos, final) {
+      const radius = this.radius;
+      const width = radius * 2 + 1;
+      const endAbs = this.base + this.buf.length;
+      while (this.nextOut < this.totalOut && outPos < out.length) {
+        const center = this.nextOut / this.ratio;
+        if (!final && center + radius >= endAbs) break;
+        let whole = Math.floor(center);
+        let phase = Math.round((center - whole) * this.phases);
+        if (phase >= this.phases) { whole += 1; phase = 0; }
+        let left = whole - radius;
+        let right = whole + radius;
+        if (left < this.base) left = this.base;
+        if (right > endAbs - 1) right = endAbs - 1;
+        let acc = 0;
+        let norm = 0;
+        const kbase = phase * width;
+        for (let j = left; j <= right; j++) {
+          const h = this.kernel[kbase + j - whole + radius];
+          acc += this.buf[j - this.base] * h;
+          norm += h;
+        }
+        out[outPos++] = norm !== 0 ? acc / norm : 0;
+        this.nextOut += 1;
+
+        const keepFrom = Math.floor(center) - radius - 2;
+        if (keepFrom - this.base > 65536) {
+          const drop = keepFrom - this.base;
+          this.buf = this.buf.subarray(drop);
+          this.base += drop;
+        }
+      }
+      return outPos;
+    }
+  }
+
+  /**
+   * Stream a WAV file in 4 MB chunks, downmix to mono and resample to 4 kHz.
+   * The source file is never loaded whole, so full-night recordings work.
+   */
+  async function decodeWavFile(file, targetRate, onProgress, maxSeconds) {
+    const sr = targetRate || 4000;
+    const head = await file.slice(0, Math.min(file.size, 1024 * 1024)).arrayBuffer();
+    const info = parseWavHeader(head, file.size);
+    if (!info) throw new Error("Not a valid WAV file.");
+    const limitFrames = maxSeconds ?
+      Math.min(info.frames, Math.floor(maxSeconds * info.sampleRate)) : info.frames;
+    const dataBytes = limitFrames * info.blockAlign;
+    const totalOut = Math.max(0, Math.round(limitFrames * (sr / info.sampleRate)));
+    if (!totalOut) throw new Error("The WAV file contains no audio samples.");
+
+    let out;
+    try {
+      out = new Float32Array(totalOut + 8);
+    } catch (err) {
+      throw new Error("This recording is too long for the browser's available " +
+                      "memory. Try a shorter section.");
+    }
+    const resampler = info.sampleRate === sr ?
+      null : new StreamingResampler(info.sampleRate, sr, totalOut);
+    const chunk = Math.max(info.blockAlign,
+      4 * 1024 * 1024 - (4 * 1024 * 1024 % info.blockAlign));
+    let read = 0;
+    let outPos = 0;
+    while (read < dataBytes) {
+      const end = Math.min(dataBytes, read + chunk);
+      const buf = await file.slice(info.dataOffset + read,
+                                   info.dataOffset + end).arrayBuffer();
+      const mono = pcmToMono(buf, info);
+      if (resampler) {
+        outPos = resampler.push(mono, out, outPos);
+      } else {
+        const take = Math.min(mono.length, out.length - outPos);
+        out.set(mono.subarray(0, take), outPos);
+        outPos += take;
+      }
+      read = end;
+      if (onProgress) onProgress(end / dataBytes);
+    }
+    if (resampler) outPos = resampler.finish(out, outPos);
+    return {
+      samples: out.subarray(0, outPos),
+      duration: info.frames / info.sampleRate,
+      analysedDuration: limitFrames / info.sampleRate,
+      sourceRate: info.sampleRate,
+      channels: info.channels,
+      bitsPerSample: info.bitsPerSample,
+      wavInfo: info,
+      truncated: limitFrames < info.frames,
+    };
+  }
+
   global.Anapneo = {
     RealFFT,
     FeatureExtractor,
@@ -406,5 +687,9 @@
     monoMix,
     resampleBuffer,
     decodeAudio,
+    parseWavHeader,
+    pcmToMono,
+    StreamingResampler,
+    decodeWavFile,
   };
 })(window);

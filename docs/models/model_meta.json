@@ -50,5 +50,6 @@
   "min_event_sec": 10.0,
   "max_gap_sec": 5.0,
   "demo_max_sec": 300,
+  "max_analysis_sec": 43200,
   "pipeline": "resample to 4 kHz -> centered Hann STFT (n_fft 512, hop 128) -> Slaney mel 64 -> power_to_db(ref=max, top_db=80) -> train mean/std z-score -> 3-window context -> CNN/CRNN -> softmax -> TTA average over context offsets -1/0/+1 -> threshold"
 }

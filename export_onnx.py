@@ -172,6 +172,7 @@ def main() -> None:
         "min_event_sec": config.MIN_EVENT_SEC,
         "max_gap_sec": config.MAX_GAP_SEC,
         "demo_max_sec": 300,
+        "max_analysis_sec": 43200,
         "pipeline": (
             "resample to 4 kHz -> centered Hann STFT (n_fft 512, hop 128) -> "
             "Slaney mel 64 -> power_to_db(ref=max, top_db=80) -> train mean/std "

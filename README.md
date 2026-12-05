@@ -340,6 +340,23 @@ through ONNX Runtime Web, with no server in the loop:
 - The ORT WASM runtime is vendored under `docs/vendor/ort/`, so the demo needs
   no CDN and works offline. GitHub Pages cannot set COOP/COEP headers, so the
   runtime is configured single-threaded.
+- **Long recordings are supported.** WAV files are streamed from disk in 4 MB
+  chunks, downmixed and resampled to 4 kHz without ever loading the whole file
+  (up to 2 GB, 12 hours analysed). Log-mel features are computed in batches of
+  16 windows, so full-night memory use stays bounded. Compressed files
+  (MP3/M4A/OGG/FLAC) are decoded by the browser into a 4 kHz buffer, capped at
+  512 MB.
+- **A screening report is generated automatically** after every analysis:
+  estimated AHI, gap-merged events, flagged-window share, mean/peak probability,
+  and an hour-by-hour table for recordings of 2 hours or more. The report can be
+  downloaded as Markdown and printed to PDF. This built-in report is fully
+  deterministic and local.
+- **Optional Gemini rewrite.** A visitor can paste a Gemini API key in the
+  report card; the key stays in that browser's `localStorage` and only the
+  summary numbers (never audio) are sent to Google. The UI tries the
+  Interactions API first, then `models/{model}:generateContent`, and falls back
+  to the built-in report with a visible notice if the call fails. Models:
+  `gemini-3.8-flash` and `gemini-3.5-flash-lite`.
 - Two 5-minute APSAA excerpts ship in `docs/audio/`; uploads and 15-second
   microphone recordings are analysed locally and never leave the device.
 
