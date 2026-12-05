@@ -15,7 +15,7 @@ data/*
 
 # Generated training artifacts
 runs/
-models/
+/models/
 *.gguf
 
 # Large / generated audio

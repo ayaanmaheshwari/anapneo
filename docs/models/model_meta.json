@@ -1,0 +1,54 @@
+{
+  "generated_by": "export_onnx.py",
+  "sample_rate": 4000,
+  "n_fft": 512,
+  "hop_length": 128,
+  "n_mels": 64,
+  "win_sec": 15.0,
+  "hop_sec": 7.5,
+  "context_windows": 3,
+  "expected_frames": 469,
+  "normalization": {
+    "mean": -39.19573974609375,
+    "std": 13.469618797302246
+  },
+  "mel_filters": {
+    "file": "mel_filters.f32",
+    "shape": [
+      64,
+      257
+    ],
+    "dtype": "float32",
+    "scale": "slaney"
+  },
+  "models": {
+    "cnn": {
+      "file": "apnea_cnn.onnx",
+      "threshold": 0.765407383441925,
+      "context": 3,
+      "val_macro_f1": 0.7122007367691547,
+      "epoch": 22,
+      "input": "audio",
+      "output": "logits",
+      "params": 25954,
+      "bytes": 105115
+    },
+    "crnn": {
+      "file": "apnea_crnn.onnx",
+      "threshold": 0.5846644639968872,
+      "context": 3,
+      "val_macro_f1": 0.7227734024580739,
+      "epoch": 25,
+      "input": "audio",
+      "output": "logits",
+      "params": 227394,
+      "bytes": 914108
+    }
+  },
+  "default_model": "ensemble",
+  "ensemble_threshold": 0.6750359237194061,
+  "min_event_sec": 10.0,
+  "max_gap_sec": 5.0,
+  "demo_max_sec": 300,
+  "pipeline": "resample to 4 kHz -> centered Hann STFT (n_fft 512, hop 128) -> Slaney mel 64 -> power_to_db(ref=max, top_db=80) -> train mean/std z-score -> 3-window context -> CNN/CRNN -> softmax -> TTA average over context offsets -1/0/+1 -> threshold"
+}
