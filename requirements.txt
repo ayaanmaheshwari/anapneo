@@ -1,0 +1,17 @@
+torch
+torchaudio
+numpy
+pandas
+scikit-learn
+librosa
+soundfile
+matplotlib
+tqdm
+tensorboard
+pyarrow
+sounddevice
+flask
+requests
+pillow
+huggingface_hub
+llama-cpp-python

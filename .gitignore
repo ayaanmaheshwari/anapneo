@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+src/sleep_anea/
+.pytest_cache/
+*.egg-info/
+.runs/
+cache/
+
+# Raw APSAA dataset + derived window/spectrogram caches. The dataset is not
+# redistributed; see data/README.txt. Keep only the provenance note.
+data/*
+!data/README.txt
+
+# Generated training artifacts
+runs/
+models/
+*.gguf
+
+# Large / generated audio
+showcase/full_nights/
+noise_test_data/
+webapp/uploads/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Anapneo — Audio-only sleep apnea screening, in your browser</title>
+<meta name="description" content="Anapneo is an audio-only sleep-apnea pre-screening prototype. Try the real CNN + CRNN ensemble on a 5-minute recording, running fully in your browser with ONNX Runtime Web." />
+<meta name="theme-color" content="#0b2545" />
+<meta property="og:title" content="Anapneo — Audio-only sleep apnea screening" />
+<meta property="og:description" content="A 15-second-window CNN + CRNN ensemble that screens breathing audio for apnea-like patterns. The live demo runs entirely in your browser with ONNX Runtime Web." />
+<meta property="og:type" content="website" />
+<link rel="icon" type="image/png" href="assets/logo.png" />
+<link rel="stylesheet" href="assets/style.css?v=1" />
+</head>
+<body>
+
+<header class="site-header">
+  <a class="brand" href="#top" aria-label="Anapneo home">
+    <img src="assets/logo.png" alt="" />
+    <span>
+      <span class="brand-name">Anapneo</span>
+      <span class="brand-sub">Audio-only sleep apnea screening</span>
+    </span>
+  </a>
+  <nav class="site-nav" aria-label="Main navigation">
+    <a href="#demo">Live demo</a>
+    <a href="#how">How it works</a>
+    <a href="#results">Results</a>
+    <a href="#run">Run it</a>
+    <a class="nav-cta" href="https://github.com/ayaanmaheshwari/anapneo">GitHub ↗</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <section class="hero">
+    <div class="hero-inner">
+      <div>
+        <div class="eyebrow">Pre-screening prototype · APSAA</div>
+        <h1>Hear what your <em>breathing</em> says.</h1>
+        <p class="lede">
+          A binary classifier over 15&nbsp;s sleep-audio windows — normal breathing or
+          an apnea/hypopnea-like pattern. Only the microphone audio is used; no
+          airflow belts, no oxygen probe, no cloud upload.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#demo">Try the live ONNX demo</a>
+          <a class="btn btn-ghost" href="#how">See how it works</a>
+        </div>
+        <div class="hero-meta">
+          <span><i></i> 100% client-side</span>
+          <span><i></i> ONNX Runtime Web</span>
+          <span><i></i> CNN + CRNN ensemble</span>
+        </div>
+      </div>
+
+      <aside class="hero-card" aria-label="Model pipeline">
+        <div class="hero-card-head"><span class="live-dot"></span> Live inference pipeline</div>
+        <div class="wave" aria-hidden="true">
+          <span style="height:16%"></span><span style="height:28%"></span><span style="height:44%"></span>
+          <span style="height:31%"></span><span style="height:58%"></span><span style="height:39%"></span>
+          <span style="height:72%"></span><span style="height:52%"></span><span style="height:34%"></span>
+          <span style="height:67%"></span><span style="height:91%"></span><span style="height:63%"></span>
+          <span style="height:42%"></span><span style="height:76%"></span><span style="height:57%"></span>
+          <span style="height:35%"></span><span style="height:69%"></span><span style="height:47%"></span>
+          <span style="height:22%"></span><span style="height:38%"></span><span style="height:60%"></span>
+          <span style="height:45%"></span><span style="height:27%"></span><span style="height:18%"></span>
+          <span style="height:31%"></span><span style="height:50%"></span><span style="height:36%"></span>
+          <span style="height:20%"></span>
+        </div>
+        <div class="pipe">
+          <div class="pipe-row"><span class="pipe-num">1</span><span><b>Resample</b> to 4 kHz, slice 15 s / 7.5 s hop</span></div>
+          <div class="pipe-row"><span class="pipe-num">2</span><span><b>Log-mel</b> 64 bands · 512 FFT · 32 ms hop</span></div>
+          <div class="pipe-row"><span class="pipe-num">3</span><span><b>Context</b> stack the centre window + neighbours</span></div>
+          <div class="pipe-row"><span class="pipe-num">4</span><span><b>Ensemble</b> CNN + CRNN → softmax → threshold</span></div>
+        </div>
+        <div class="hero-figure">
+          <div><b>0.865</b>AUROC · held-out</div>
+          <div><b>0.718</b>macro-F1</div>
+          <div><b>25.9k</b>CNN params</div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================================ LIVE DEMO ================================ -->
+  <section class="section demo-section" id="demo">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Live demo</div>
+          <h2>Run the real model on real audio</h2>
+          <p>
+            Record 15 seconds, drop a clip, or load a real APSAA excerpt. The audio is
+            decoded, resampled and turned into log-mel windows on this page; the CNN
+            and CRNN then run through ONNX Runtime Web. Nothing is uploaded.
+          </p>
+        </div>
+        <div class="chip"><span class="dot"></span> WebAssembly · no server</div>
+      </div>
+
+      <div class="demo-grid">
+        <!-- ------------------------------ input ------------------------------ -->
+        <aside class="card input-card">
+          <div class="card-label">
+            <span>1 · Choose audio</span>
+            <span id="modelStatus" class="model-status">Loading metadata…</span>
+          </div>
+
+          <div id="dropzone" class="dropzone" role="button" tabindex="0"
+               aria-label="Drop an audio file or browse">
+            <div class="dz-icon">🎧</div>
+            <div class="dz-title">Drop a breathing recording</div>
+            <div class="dz-sub">WAV, MP3, M4A, OGG or FLAC · up to 5 min analysed</div>
+            <button type="button" class="btn btn-soft" id="browseBtn">Choose a file</button>
+            <input id="fileInput" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*" hidden />
+          </div>
+
+          <div class="record-row">
+            <button type="button" class="btn record-btn" id="recordBtn">
+              <span class="rec-dot"></span> Record 15 s
+            </button>
+            <div class="record-status-wrap">
+              <svg class="record-ring" viewBox="0 0 40 40" aria-hidden="true">
+                <circle class="track" cx="20" cy="20" r="18"></circle>
+                <circle class="bar" id="recordRing" cx="20" cy="20" r="18"></circle>
+              </svg>
+              <span id="recordStatus"></span>
+            </div>
+          </div>
+
+          <div class="samples">
+            <div class="samples-label">Or try a real APSAA excerpt</div>
+            <button type="button" class="sample-btn" data-sample="normal">
+              <span class="sample-icon">☾</span>
+              <span>
+                <b>Normal breathing</b>
+                <small>Quiet 5-minute excerpt · no annotated apnea events</small>
+              </span>
+            </button>
+            <button type="button" class="sample-btn sample-apnea" data-sample="apnea">
+              <span class="sample-icon">⚠</span>
+              <span>
+                <b>Apnea excerpt</b>
+                <small>Real excerpt with 6 annotated apnea events</small>
+              </span>
+            </button>
+          </div>
+
+          <div id="audioMeta" class="audio-meta hidden"></div>
+          <div id="sampleNote" class="sample-note hidden"></div>
+          <audio id="audioPlayer" controls class="hidden" preload="metadata"></audio>
+
+          <div class="privacy-note">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="10" width="16" height="11" rx="2"></rect>
+              <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+            </svg>
+            <span>Audio never leaves this device. The demo loads two small ONNX models
+              (~1 MB) and the ONNX Runtime WebAssembly runtime from this site.</span>
+          </div>
+        </aside>
+
+        <!-- ----------------------------- results ----------------------------- -->
+        <div class="card result-card">
+          <div class="card-label">
+            <span>2 · Analysis</span>
+            <span class="model-status">15 s windows · 7.5 s hop</span>
+          </div>
+
+          <div id="emptyPanel" class="empty-state">
+            <div class="empty-icon">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12h2l2-6 3 12 3-10 3 8 2-4h3"></path>
+              </svg>
+            </div>
+            <h3>Your result will appear here</h3>
+            <p>Pick a sample, upload a clip or record 15 seconds. The first analysis
+              also downloads the ONNX Runtime WebAssembly runtime (one time).</p>
+            <div class="mini-steps">
+              <span class="mini-step"><b>1</b> decode</span>
+              <span class="mini-step"><b>2</b> log-mel</span>
+              <span class="mini-step"><b>3</b> CNN + CRNN</span>
+              <span class="mini-step"><b>4</b> timeline</span>
+            </div>
+          </div>
+
+          <div id="progressPanel" class="progress-panel hidden">
+            <div class="progress-head">
+              <span id="progressMsg">Preparing…</span>
+              <span id="progressPct">0%</span>
+            </div>
+            <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+          </div>
+
+          <div id="errorBox" class="error-box hidden"></div>
+
+          <div id="resultsPanel" class="hidden">
+            <div id="statusBanner" class="status-banner hidden">
+              <div id="statusIcon" class="status-icon">✓</div>
+              <div>
+                <div id="statusTitle" class="status-title">Status</div>
+                <div id="statusSub" class="status-sub"></div>
+              </div>
+            </div>
+
+            <div class="kpis">
+              <div class="kpi">
+                <div class="kpi-label">Estimated AHI</div>
+                <div class="kpi-value"><span id="kpiAhi">–</span><span class="kpi-unit">/h</span></div>
+                <span id="kpiAhiBadge" class="badge muted">–</span>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Events</div>
+                <div class="kpi-value"><span id="kpiEvents">–</span></div>
+                <div id="kpiEventsFoot" class="kpi-foot">gap-merged · ≥10 s</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Flagged windows</div>
+                <div class="kpi-value"><span id="kpiFlagged">–</span></div>
+                <div id="kpiFlaggedFoot" class="kpi-foot">–</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Mean probability</div>
+                <div class="kpi-value"><span id="kpiProb">–</span></div>
+                <div id="kpiProbFoot" class="kpi-foot">–</div>
+              </div>
+            </div>
+
+            <div id="severityGauge" class="severity hidden">
+              <div class="gauge-top">
+                <span>AHI severity</span>
+                <span id="gaugeText" class="gauge-text">–</span>
+              </div>
+              <div class="gauge">
+                <span class="gauge-seg normal"></span>
+                <span class="gauge-seg mild"></span>
+                <span class="gauge-seg moderate"></span>
+                <span class="gauge-seg severe"></span>
+                <span id="gaugeMarker" class="gauge-marker" style="left:0%"></span>
+              </div>
+              <div class="gauge-labels"><span>0</span><span>5</span><span>15</span><span>30</span><span>60+</span></div>
+            </div>
+
+            <div class="controls">
+              <div class="control model-picker">
+                <label for="modelSelect">Model</label>
+                <select id="modelSelect" aria-label="Model"></select>
+              </div>
+              <label class="switch" title="Average predictions over shifted 3-window contexts">
+                <input type="checkbox" id="ttaToggle" checked />
+                <span class="switch-track"><span class="switch-knob"></span></span>
+                <span>Context TTA</span>
+              </label>
+              <div class="threshold-control">
+                <label for="thresholdSlider">Threshold</label>
+                <input id="thresholdSlider" type="range" min="0.05" max="0.95" step="0.01" value="0.675" />
+                <span id="thresholdValue" class="threshold-value">0.68</span>
+                <button type="button" class="mini-btn" id="thresholdReset" title="Reset to checkpoint default">Reset</button>
+              </div>
+            </div>
+
+            <div class="timeline-wrap">
+              <div class="timeline-head">
+                <b>Apnea probability per 15 s window</b>
+                <span id="durationNote"></span>
+              </div>
+              <canvas id="timelineCanvas" aria-label="Per-window probability timeline"></canvas>
+              <div id="timelineTip" class="timeline-tip hidden"></div>
+            </div>
+
+            <div id="eventList" class="event-list"></div>
+
+            <div id="windowPanel" class="window-panel">
+              <div class="window-head">
+                <div><b id="windowTitle">Window 1</b><span id="windowFlag" class="flag safe">normal</span></div>
+                <span id="windowProb" class="prob-pill safe">p = 0.000</span>
+              </div>
+              <div class="mel-wrap">
+                <div class="mel-axis-top"><span>2 kHz</span><span>louder</span></div>
+                <canvas id="melCanvas" aria-label="Log-mel spectrogram of the selected window"></canvas>
+                <div class="mel-axis-bottom"><span>0 Hz</span><span>0 s</span><span>15 s</span></div>
+              </div>
+              <button type="button" class="btn btn-soft small" id="playWindowBtn">▶ Play this window</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================ HOW ================================ -->
+  <section class="section" id="how">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Under the hood</div>
+          <h2>One pipeline, from microphone to probability</h2>
+          <p>
+            The browser demo is not a mock-up. It re-implements the exact Python
+            preprocessing — centred STFT, Slaney mel filterbank, dB conversion and
+            training-set normalisation — and runs the same exported checkpoints.
+          </p>
+        </div>
+        <div class="chip"><span class="dot"></span> Params: 25,954 CNN · 227,394 CRNN</div>
+      </div>
+
+      <div class="how-grid">
+        <div class="how-card">
+          <div class="how-num">01</div>
+          <h3>4 kHz, 15 s windows</h3>
+          <p>The APSAA nights are natively 4 kHz. Audio is resampled to that rate and
+            sliced into 15 s windows with a 7.5 s hop, so a real event appears in several
+            overlapping windows.</p>
+        </div>
+        <div class="how-card">
+          <div class="how-num">02</div>
+          <h3>Log-mel features</h3>
+          <p>A centred Hann STFT (<code>n_fft=512</code>, <code>hop=128</code>) feeds a
+            64-band Slaney mel filterbank and <code>power_to_db(ref=max)</code>, then
+            z-scores with the saved training mean/std.</p>
+        </div>
+        <div class="how-card">
+          <div class="how-num">03</div>
+          <h3>Three-window context</h3>
+          <p>Apnea is a pattern, not an instant. Each sample stacks the centre window
+            with its two neighbours as three input channels, and test-time augmentation
+            averages over shifted contexts.</p>
+        </div>
+        <div class="how-card">
+          <div class="how-num">04</div>
+          <h3>CNN + CRNN ensemble</h3>
+          <p>A compact CNN and a CNN + BiGRU hybrid are averaged, softened to an
+            apnea-class probability, and thresholded. Consecutive positives are
+            gap-merged before counting events.</p>
+        </div>
+      </div>
+
+      <div class="pipeline-strip">
+        <b>audio</b><span class="pipeline-arrow">→</span>
+        resample 4 kHz<span class="pipeline-arrow">→</span>
+        STFT 512 / 128<span class="pipeline-arrow">→</span>
+        64 mel × 469 frames<span class="pipeline-arrow">→</span>
+        train z-score<span class="pipeline-arrow">→</span>
+        3-channel context<span class="pipeline-arrow">→</span>
+        CNN + CRNN<span class="pipeline-arrow">→</span>
+        TTA / softmax<span class="pipeline-arrow">→</span>
+        <b>threshold → events</b>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================ RESULTS ================================ -->
+  <section class="section" id="results">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Held-out evaluation</div>
+          <h2>What the model actually scores</h2>
+          <p>
+            Window-level metrics on the five held-out subjects, using the CNN + CRNN
+            ensemble with context TTA. The split is subject-level, so no person’s
+            windows appear in both training and test.
+          </p>
+        </div>
+        <div class="chip"><span class="dot"></span> 111,961 windows · 32 subjects</div>
+      </div>
+
+      <div class="results-grid">
+        <div>
+          <div class="metrics">
+            <div class="metric">
+              <div class="metric-label">AUROC</div>
+              <div class="metric-value">0.865</div>
+              <div class="metric-foot">apnea vs. normal windows</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">Macro-F1</div>
+              <div class="metric-value">0.718</div>
+              <div class="metric-foot">balanced across both classes</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">Sensitivity</div>
+              <div class="metric-value">0.413</div>
+              <div class="metric-foot">apnea windows recalled</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">Specificity</div>
+              <div class="metric-value">0.960</div>
+              <div class="metric-foot">normal windows preserved</div>
+            </div>
+          </div>
+          <div class="note-strip">
+            Sensitivity is deliberately reported as-is: this is a <b>pre-screening</b>
+            signal, not a rule-out test. The high specificity makes a positive window
+            informative, while many true apneas are still missed — exactly the trade-off
+            the dashboard and demo are designed to make visible.
+          </div>
+          <div class="report-links">
+            <a class="report-link" href="assets/Model_Performance_Report.pdf">Model report (PDF) ↗</a>
+            <a class="report-link" href="assets/figures/ensemble_roc.png">ROC curve ↗</a>
+            <a class="report-link" href="assets/figures/ahi_scatter.png">AHI scatter ↗</a>
+          </div>
+        </div>
+
+        <div class="figures">
+          <figure class="fig">
+            <img src="assets/figures/ensemble_roc.png" alt="Ensemble ROC curve on the held-out test split" loading="lazy" />
+            <figcaption>ROC · ensemble + TTA, AUROC 0.865</figcaption>
+          </figure>
+          <figure class="fig">
+            <img src="assets/figures/ahi_scatter.png" alt="Predicted versus ground-truth AHI per subject" loading="lazy" />
+            <figcaption>Per-subject AHI · smoothed event counting</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================= RUN ================================= -->
+  <section class="section" id="run">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Reproduce it</div>
+          <h2>Train, evaluate, or just open the dashboard</h2>
+          <p>
+            The repository ships the training pipeline, the Flask doctor dashboard,
+            the standalone ONNX export script and this static demo. The raw APSAA
+            nights stay out of git; point <code>data/</code> at your copy.
+          </p>
+        </div>
+      </div>
+
+      <div class="run-grid">
+        <div class="code-card">
+          <h3>Quick start <span>Windows · Python</span></h3>
+          <pre><span class="cmt"># clone + install</span>
+<span class="cmd">git clone</span> https://github.com/ayaanmaheshwari/anapneo.git
+<span class="cmd">cd</span> anapneo
+<span class="cmd">python -m venv</span> .venv
+<span class="cmd">.venv\Scripts\activate</span>
+<span class="cmd">pip install</span> -r requirements.txt
+
+<span class="cmt"># doctor dashboard (localhost, no network required)</span>
+<span class="cmd">python</span> run_dashboard.py --open
+
+<span class="cmt"># browser assets: checkpoints -> ONNX</span>
+<span class="cmd">pip install</span> onnx onnxruntime
+<span class="cmd">python</span> export_onnx.py</pre>
+        </div>
+
+        <div class="run-copy">
+          <h3>What is in the repo</h3>
+          <p>Everything needed to audit or extend the result — not just the demo.</p>
+          <ul class="run-list">
+            <li><b>1</b><span><b>Training + evaluation</b> — subject-level splits, SpecAugment, weighted/focal loss, validation-tuned thresholds, gap-merged event counting.</span></li>
+            <li><b>2</b><span><b>Anapneo dashboard</b> — Flask upload/sample flow, 10 s timeline, PDF report, offline AI summary.</span></li>
+            <li><b>3</b><span><b>ONNX export</b> — <code>export_onnx.py</code> writes both models, the mel filterbank and metadata, then checks ONNX Runtime parity.</span></li>
+            <li><b>4</b><span><b>This page</b> — static HTML/CSS/JS under <code>docs/</code> with a vendored ONNX Runtime Web runtime.</span></li>
+          </ul>
+          <a class="link-arrow" href="https://github.com/ayaanmaheshwari/anapneo">Open the repository on GitHub →</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============================== LIMITS =============================== -->
+  <section class="section" id="limits">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Honest limitations</div>
+          <h2>What this is — and what it is not</h2>
+          <p>
+            Audio is a weak, indirect view of breathing. The project is useful as a
+            low-cost screening aid and as an end-to-end demonstration of on-device
+            audio ML; it is not a replacement for a sleep study.
+          </p>
+        </div>
+      </div>
+
+      <div class="limits">
+        <div class="limit">
+          <h3><span>!</span> Not a diagnosis</h3>
+          <p>AHI is estimated from 15 s audio windows; the gold standard is full
+            polysomnography with airflow, effort and oxygen saturation. Do not use
+            this page to rule out or confirm sleep apnea.</p>
+        </div>
+        <div class="limit">
+          <h3><span>!</span> Sensitivity is modest</h3>
+          <p>At the reported operating point the ensemble recalls ~41% of apnea
+            windows. Silent central events in particular leave little acoustic trace.
+            A negative screen is not reassuring on its own.</p>
+        </div>
+        <div class="limit">
+          <h3><span>!</span> Domain shift</h3>
+          <p>The model was trained on hospital 4 kHz recordings. Phone microphones,
+            room noise and compression shift the acoustics; the mic demo is
+            illustrative rather than calibrated.</p>
+        </div>
+      </div>
+
+      <div class="disclaimer">
+        <b>Medical disclaimer.</b> Anapneo is a research prototype, not a medical
+        device. It does not provide a diagnosis, treatment advice, or a prediction
+        about your health. If you suspect sleep apnea — loud snoring, witnessed
+        pauses, daytime sleepiness — speak to a clinician about a sleep study.
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-brand"><img src="assets/logo.png" alt="" /> Anapneo</div>
+      <div class="footer-note" style="margin-top:8px">
+        Audio-only sleep apnea pre-screening prototype trained on the APSAA dataset.
+        Code and demo are open source; the raw recordings are not redistributed.
+      </div>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/ayaanmaheshwari/anapneo">GitHub</a>
+      <a href="https://github.com/ayaanmaheshwari/anapneo#readme">README</a>
+      <a href="assets/Model_Performance_Report.pdf">Report</a>
+      <a href="https://colab.research.google.com/github/ayaanmaheshwari/anapneo-colab/blob/main/Anapneo_Colab.ipynb">Colab</a>
+    </div>
+  </div>
+</footer>
+
+<script src="vendor/ort/ort.wasm.min.js"></script>
+<script src="assets/anapneo.js?v=4"></script>
+<script src="assets/demo.js?v=4"></script>
+</body>
+</html>

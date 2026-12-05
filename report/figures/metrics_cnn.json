@@ -1,0 +1,43 @@
+{
+  "window": {
+    "macro_f1": 0.7048584756298557,
+    "auroc": 0.8403416253382723,
+    "sensitivity": 0.4618374558303887,
+    "specificity": 0.9250981174748886,
+    "threshold": 0.6686744689941406,
+    "context": 3,
+    "tta": true
+  },
+  "ahi": [
+    {
+      "subject": "20210928B",
+      "true_AHI": 15.842427468725047,
+      "pred_AHI_raw": 13.031674208144796,
+      "pred_AHI_smoothed": 9.198828852808091
+    },
+    {
+      "subject": "20220130C",
+      "true_AHI": 33.20845921450151,
+      "pred_AHI_raw": 15.95166163141994,
+      "pred_AHI_smoothed": 10.586102719033233
+    },
+    {
+      "subject": "20210919B",
+      "true_AHI": 4.345120226308345,
+      "pred_AHI_raw": 0.6789250353606789,
+      "pred_AHI_smoothed": 0.5431400282885431
+    },
+    {
+      "subject": "20211026B",
+      "true_AHI": 21.282885013301804,
+      "pred_AHI_raw": 13.762932308601833,
+      "pred_AHI_smoothed": 10.499556606562223
+    },
+    {
+      "subject": "20211011D",
+      "true_AHI": 51.36668385765858,
+      "pred_AHI_raw": 45.67302733367715,
+      "pred_AHI_smoothed": 40.47447137699845
+    }
+  ]
+}

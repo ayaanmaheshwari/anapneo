@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Anapneo — Sleep Apnea Screening</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='logo.png') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><img src="{{ url_for('static', filename='logo.png') }}" alt="Anapneo logo" /></div>
+    <div>
+      <div class="brand-name">Anapneo</div>
+      <div class="brand-sub">Sleep Apnea Screening · audio-only</div>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <label class="switch" id="offlineSwitch"
+           title="Run with no internet — writes the summary on this device instead of Gemini">
+      <input type="checkbox" id="offlineToggle" />
+      <span class="switch-track"><span class="switch-knob"></span></span>
+      <span class="switch-text">Offline mode</span>
+    </label>
+    <select id="sampleSelect" class="select">
+      <option value="">Pre-loaded sample…</option>
+    </select>
+    <label class="btn btn-ghost" for="fileInput">Upload .wav / .mp3</label>
+    <input id="fileInput" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*" hidden />
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ---- upload / dropzone ---- -->
+  <section id="dropzone" class="dropzone">
+    <input id="fileInput2" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*" hidden />
+    <div class="dz-inner">
+      <div class="dz-icon">🎧</div>
+      <div class="dz-title">Drop a breathing recording here</div>
+      <div class="dz-sub">.wav or .mp3 · analysed entirely on this machine</div>
+      <button class="btn btn-primary" id="browseBtn">Choose file</button>
+      <div id="fileMeta" class="file-meta hidden"></div>
+    </div>
+  </section>
+
+  <!-- ---- progress ---- -->
+  <section id="progressCard" class="card hidden">
+    <div class="progress-head">
+      <span id="progressMsg">Analysing…</span>
+      <span id="progressPct">0%</span>
+    </div>
+    <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+    <div class="muted small">First run loads the model; a full night can take a
+      couple of minutes.</div>
+  </section>
+
+  <div id="errorCard" class="card error hidden"></div>
+
+  <!-- ===================== RESULTS ===================== -->
+  <div id="results" class="hidden">
+
+    <!-- banner -->
+    <section id="statusBanner" class="banner">
+      <div class="banner-icon" id="bannerIcon">✓</div>
+      <div>
+        <div class="banner-title" id="bannerTitle">Status</div>
+        <div class="banner-sub" id="bannerSub"></div>
+      </div>
+    </section>
+
+    <!-- KPI cards -->
+    <section class="kpis">
+      <div class="kpi-card">
+        <div class="kpi-label">AHI SCORE</div>
+        <div class="kpi-value"><span id="kpiAhi">–</span><span class="kpi-unit">/ hr</span></div>
+        <span id="kpiAhiBadge" class="badge">–</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">TOTAL APNEA EPISODES</div>
+        <div class="kpi-value"><span id="kpiEvents">–</span><span class="kpi-unit">events</span></div>
+        <div class="kpi-foot" id="kpiEventsFoot"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">MAX SILENCE GAP</div>
+        <div class="kpi-value"><span id="kpiGap">–</span><span class="kpi-unit">sec</span></div>
+        <div class="kpi-foot">longest continuous breathing pause</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">SNORING DURATION</div>
+        <div class="kpi-value"><span id="kpiSnore">–</span><span class="kpi-unit">%</span></div>
+        <div class="kpi-foot">of the analysed recording</div>
+      </div>
+    </section>
+
+    <!-- timeline -->
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Overnight acoustic timeline &amp; spectrogram</h2>
+          <p class="muted small" id="timelineMeta"></p>
+        </div>
+        <div class="legend">
+          <span><i class="dot normal"></i>Normal</span>
+          <span><i class="dot snore"></i>Snoring</span>
+          <span><i class="dot apnea"></i>Apnea (10 s)</span>
+        </div>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="timelineCanvas"></canvas>
+        <div id="tooltip" class="tooltip hidden"></div>
+      </div>
+      <p class="muted small center">Click any red 10-second block to inspect and play that window.</p>
+    </section>
+
+    <!-- report + matrix -->
+    <section class="two-col">
+      <div class="card">
+        <div class="card-head">
+          <h2>AI patient summary</h2>
+          <span id="reportSource" class="pill hidden"></span>
+        </div>
+        <div id="offlineNote" class="offline-note hidden">
+          <b>Offline mode.</b> No internet is used.
+          <span id="offlineNoteDetail">Anapneo writes the report and answers
+          questions on this device, restating only this recording's numbers.</span>
+        </div>
+        <div class="key-row" id="keyRow">
+          <input id="apiKey" type="password" class="input"
+                 placeholder="Google Gemini API key (free) — stored only in your browser" />
+          <button id="genReportBtn" class="btn btn-primary">Generate</button>
+        </div>
+        <div id="reportBody" class="report">
+          <p class="muted">Analysis complete. Add a Gemini API key and press
+            <b>Generate</b> for a plain-language report, or download the PDF
+            (it will use a built-in summary if no key is set).</p>
+        </div>
+        <div id="reportNote" class="muted small"></div>
+        <button id="pdfBtn" class="btn btn-dark btn-block">⬇ Download Doctor-Ready PDF Summary</button>
+
+        <div id="chatSection" class="chat hidden">
+          <div class="chat-head">
+            <h3>Ask about this report</h3>
+            <span class="muted small" id="chatSub">Uses this report's numbers plus general information
+              about sleep apnea — never a diagnosis or a prediction about your future.</span>
+          </div>
+          <div id="chatLog" class="chat-log"></div>
+          <div id="chatSuggest" class="chat-suggest"></div>
+          <div class="chat-input">
+            <input id="chatInput" class="input" autocomplete="off"
+                   placeholder="e.g. What does my AHI actually mean?" />
+            <button id="chatSend" class="btn btn-primary">Ask</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Clinical severity</h2></div>
+        <div class="gauge-wrap">
+          <svg id="gauge" viewBox="0 0 220 130" class="gauge"></svg>
+          <div class="gauge-value"><span id="gaugeValue">–</span> events/hr</div>
+        </div>
+        <ul class="scale">
+          <li><i style="background:#10b981"></i>Normal <b>&lt; 5</b></li>
+          <li><i style="background:#84cc16"></i>Mild <b>5–15</b></li>
+          <li><i style="background:#f59e0b"></i>Moderate <b>15–30</b></li>
+          <li><i style="background:#ef4444"></i>Severe <b>&gt; 30</b></li>
+        </ul>
+
+        <div class="acc">
+          <button class="acc-head">Short-term impact <span>+</span></button>
+          <div class="acc-body"><ul id="shortTermList"></ul></div>
+        </div>
+        <div class="acc">
+          <button class="acc-head">Long-term associations <span>+</span></button>
+          <div class="acc-body">
+            <ul id="longTermList"></ul>
+            <p class="muted small">Population-level associations that scale with the
+              estimated severity above — not a prediction about any individual.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- event log -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Detected apnea events</h2>
+        <span class="pill" id="eventCountPill">0</span>
+      </div>
+      <div class="table-wrap">
+        <table id="eventTable">
+          <thead><tr><th>#</th><th>Start</th><th>Duration</th><th>Peak prob</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small" id="disclaimer"></p>
+    </section>
+
+    <!-- analysis details -->
+    <section class="card">
+      <div class="card-head"><h2>Analysis details</h2></div>
+      <div class="details-grid" id="detailsGrid"></div>
+    </section>
+  </div>
+</main>
+
+<!-- inspection modal -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="modalTitle">10-second window</h3>
+      <button id="modalClose" class="btn btn-ghost">Close</button>
+    </div>
+    <canvas id="modalCanvas" width="720" height="280"></canvas>
+    <div class="modal-info" id="modalInfo"></div>
+    <div class="modal-actions">
+      <button id="playBtn" class="btn btn-primary">▶ Play this clip</button>
+      <audio id="audioPlayer" preload="none"></audio>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  Anapneo is a research / educational pre-screening tool. It is <b>not a
+  medical device</b> and does not diagnose sleep apnea. Always consult a
+  qualified clinician.
+</footer>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
